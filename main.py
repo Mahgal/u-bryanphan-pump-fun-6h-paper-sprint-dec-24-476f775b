@@ -111,15 +111,23 @@ def observe(state, batch):
 
 
 def reserve_grew(mint, slot, reserve_now):
-    """True when the reserve is up >=35% versus ~600 slots ago."""
+    """True when the reserve is up >=35% versus ~600 slots ago.
+
+    The baseline sample must itself be recent (within the same
+    look-back window observe() retains): without that, a coin not
+    seen for a long stretch could pass on growth spread over far
+    more than VELOCITY_SLOTS, which is not the velocity signal
+    this entry is meant to buy.
+    """
     history = reserve_history.get(mint) or []
     baseline = None
+    baseline_slot = None
     for sample_slot, sample_reserve in history:
         if sample_slot <= slot - VELOCITY_SLOTS + 100:
-            baseline = sample_reserve
+            baseline_slot, baseline = sample_slot, sample_reserve
         else:
             break
-    if not baseline:
+    if not baseline or baseline_slot < slot - VELOCITY_SLOTS - 200:
         return False
     return reserve_now * VELOCITY_DEN >= baseline * VELOCITY_NUM
 
@@ -231,6 +239,10 @@ def selftest():
     assert reserve_grew("probe", 600, 28 * SOL // 10)
     assert not reserve_grew("probe", 600, 22 * SOL // 10)
     assert not reserve_grew("never-seen", 600, 5 * SOL)
+    # A stale baseline must not pass: +40% spread over 10,000 slots
+    # is drift, not the ~600-slot inflow the entry buys.
+    reserve_history["stale"] = [(0, 2 * SOL)]
+    assert not reserve_grew("stale", 10_000, 28 * SOL // 10)
     print("selftest ok")
 
 
